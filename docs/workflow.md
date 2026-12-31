@@ -1,12 +1,21 @@
 # Workflow configuration and validation
 
-This guide summarizes the documented n8n deployment. It omits account identifiers, internal endpoints, tokens and real event data.
+## Import the lab version
+
+1. Download [wazuh-lab.json](../workflows/wazuh-lab.json) and import it into an isolated n8n workspace. Leave it inactive. Both exports use the same placeholder webhook path, so use one at a time.
+2. Configure Header Auth, Groq, Gmail and Google Sheets credentials in n8n. Replace the invalid recipient and placeholder spreadsheet ID. Select the Alerts tab and confirm all six headers below.
+3. Configure a separate error workflow if required. No error handler was linked in the submitted export.
+4. Test with synthetic data only. The model receives the masked log and alert fields. Review redaction and provider approval before using live data.
+
+Both copies omit credential bindings, webhook identifiers, instance metadata and pinned data. They use new node IDs, a replacement webhook path and disabled MCP access and execution progress saving. The lab also normalizes SrcIP whitespace and instructs the model to ignore embedded instructions. The sanitized original preserves the exported threshold and five-column mapping. Sticky notes were updated to match each copy.
+
+## Lab nodes
 
 | Node | Configuration |
 | --- | --- |
 | Webhook | Accept POST requests on the Wazuh alert route. Configure header authentication for X-Wazuh-Token using n8n credentials. Respond immediately on receipt. |
 | Extract Alert | Read body.all_fields first and fall back to body. Extract timestamp, agent, rule, level, source IP and log. Mask sensitive log values before forwarding. |
-| Severity Filter | Compare the numeric rule level with min_level, set to 5 in the documented workflow. Stop below the threshold. |
+| Severity Filter | Compare the numeric rule level with min_level, set to 5 in the lab version. Stop below the threshold. |
 | SOC Analyst | Connect a Groq chat model. Treat event text as untrusted evidence. Keep tool access disabled and continue on model failure. |
 | Gmail | Format the alert and analysis as HTML. Use the fallback message when no analysis is available. |
 | Google Sheets | Append Time, Agent, Rule, Level, SrcIP and AI Summary in that order. |

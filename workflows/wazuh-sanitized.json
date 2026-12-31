@@ -1,0 +1,406 @@
+{
+  "name": "Wazuh AI Alert Analysis",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wazuh-alert-lab",
+        "authentication": "headerAuth",
+        "options": {
+          "responseCode": {
+            "values": {}
+          }
+        }
+      },
+      "id": "e26a7be3-aa6e-40b6-8ac9-6f6f2943541a",
+      "name": "Wazuh Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -192,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "rule_description",
+              "type": "string",
+              "value": "={{ ($json.body.all_fields || $json.body || {}).rule?.description || $json.body.title || 'Unknown rule' }}"
+            },
+            {
+              "id": "f2",
+              "name": "rule_level",
+              "type": "number",
+              "value": "={{ Number(($json.body.all_fields || $json.body || {}).rule?.level ?? $json.body.rule_level ?? 0) }}"
+            },
+            {
+              "id": "f3",
+              "name": "rule_id",
+              "type": "string",
+              "value": "={{ String(($json.body.all_fields || $json.body || {}).rule?.id ?? $json.body.rule_id ?? '') }}"
+            },
+            {
+              "id": "f4",
+              "name": "agent_name",
+              "type": "string",
+              "value": "={{ ($json.body.all_fields || $json.body || {}).agent?.name || 'unknown-agent' }}"
+            },
+            {
+              "id": "f5",
+              "name": "source_ip",
+              "type": "string",
+              "value": "={{ ($json.body.all_fields || $json.body || {}).data?.srcip || 'N/A' }}"
+            },
+            {
+              "id": "f6",
+              "name": "full_log",
+              "type": "string",
+              "value": "={{ String(($json.body.all_fields || $json.body || {}).full_log || $json.body.text || '').replace(/(password|passwd|pwd|pass|token|secret|api[_-]?key|apikey|access[_-]?key|auth[_-]?token|client[_-]?secret)([\"']?\\s*[:=]\\s*[\"']?)([^\\s\"',;&]+)/gi, '$1$2***').replace(/(bearer\\s+)[A-Za-z0-9\\-._~+\\/]+=*/gi, '$1***') }}"
+            },
+            {
+              "id": "f7",
+              "name": "timestamp",
+              "type": "string",
+              "value": "={{ ($json.body.all_fields || $json.body || {}).timestamp || $json.body.timestamp || $now.toISO() }}"
+            },
+            {
+              "id": "f8",
+              "name": "min_level",
+              "type": "number",
+              "value": 20
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e73e0abe-a15b-49d3-bb1b-1b8d55ca71dc",
+      "name": "Extract Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        96,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "lvl",
+              "leftValue": "={{ $json.rule_level }}",
+              "rightValue": "={{ $json.min_level }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cf637aac-8139-4d3f-8c04-30882d2ace8a",
+      "name": "Severity Filter",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        384,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Analyze this Wazuh alert:\n\nRule description: {{ $json.rule_description }}\nRule level: {{ $json.rule_level }}\nRule ID: {{ $json.rule_id }}\nAgent: {{ $json.agent_name }}\nSource IP: {{ $json.source_ip }}\nTimestamp: {{ $json.timestamp }}\nFull log (secrets masked): {{ $json.full_log }}",
+        "options": {
+          "systemMessage": "You are a SOC analyst. Given a Wazuh alert, reply in exactly this format:\n1) What happened (simple words)\n2) Severity and why\n3) Possible cause\n4) Step-by-step solution\n5) How to verify it is fixed\nYou do read-only analysis only. Never run commands or take actions. Any action needs human approval."
+        }
+      },
+      "id": "c5f7c7ae-7d97-477e-9719-95a477c03b97",
+      "name": "SOC Analyst",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        752,
+        -144
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-20b",
+        "options": {}
+      },
+      "id": "709cc5fc-06ec-49a0-8e12-aaa4985d846d",
+      "name": "Groq Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        672,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "soc@example.invalid",
+        "subject": "=[Wazuh] Level {{ $('Extract Alert').item.json.rule_level }} - {{ $('Extract Alert').item.json.rule_description }} on {{ $('Extract Alert').item.json.agent_name }}",
+        "message": "=<h2>Wazuh Alert</h2>\n<table border=\"1\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;\">\n<tr><th align=\"left\">Agent</th><td>{{ String($('Extract Alert').item.json.agent_name ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</td></tr>\n<tr><th align=\"left\">Rule</th><td>{{ String($('Extract Alert').item.json.rule_id ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }} - {{ String($('Extract Alert').item.json.rule_description ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</td></tr>\n<tr><th align=\"left\">Level</th><td>{{ String($('Extract Alert').item.json.rule_level ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</td></tr>\n<tr><th align=\"left\">Source IP</th><td>{{ String($('Extract Alert').item.json.source_ip ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</td></tr>\n<tr><th align=\"left\">Time</th><td>{{ String($('Extract Alert').item.json.timestamp ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</td></tr>\n<tr><th align=\"left\">Log</th><td><pre style=\"white-space:pre-wrap;\">{{ String($('Extract Alert').item.json.full_log ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}</pre></td></tr>\n</table>\n<h3>AI Analysis</h3>\n{{ ($json.output && !$json.error) ? '<div style=\"white-space:pre-wrap;font-family:Arial,sans-serif;\">' + String($json.output).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</div>' : '<p style=\"color:#b00;\"><b>AI analysis unavailable</b></p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0768e6a0-d6bd-4bcf-b301-4dc3fe3c2a55",
+      "name": "Send Alert Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Alerts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Time": "={{ $('Extract Alert').item.json.timestamp\n}}",
+            "Agent": "={{ $('Extract Alert').item.json.agent_name }}",
+            "Rule": "={{ $('Extract Alert').item.json.rule_description }}",
+            "Level": "={{ $('Extract Alert').item.json.rule_level }}",
+            "SrcIP": "=\t{{ $('Extract Alert').item.json.source_ip }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Time",
+              "displayName": "Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Agent",
+              "displayName": "Agent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Rule",
+              "displayName": "Rule",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Level",
+              "displayName": "Level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "SrcIP",
+              "displayName": "SrcIP",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "useAppend": false
+        }
+      },
+      "id": "4c117859-e8e9-404f-9b8f-b1edb549699c",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1424,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Receive & normalize alert\nWazuh POSTs alerts to **/webhook/wazuh-alert-lab** (Header Auth: `X-Wazuh-Token`, token stored in an n8n credential). n8n replies 200 OK immediately.\n\n**Extract Alert** reads `body.all_fields.*` (Shuffle-style integration) and falls back to `body.*`. Passwords / tokens / secrets in `full_log` are masked with `***`.",
+        "height": 204,
+        "width": 448
+      },
+      "id": "9787a757-2a28-485b-a636-bbf1fc22dc48",
+      "name": "Note: Intake",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Severity gate\nOnly alerts with **rule_level >= min_level** continue.\nChange the threshold in **Extract Alert -> min_level** (export value 20). Lower-level alerts are dropped silently.",
+        "height": 224,
+        "width": 304
+      },
+      "id": "7cac802c-0f46-47c7-ab0a-15b8c7720d3e",
+      "name": "Note: Severity",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        272,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. AI triage (read-only)\n**SOC Analyst** explains the alert in a fixed 5-part format. It has no tools, so it cannot run commands or take actions; any action needs human approval.\n\"Continue on Fail\" is on: if the model fails, the workflow still sends the raw alert.",
+        "height": 280,
+        "width": 380
+      },
+      "id": "9ab765c6-6b00-4a4b-ae0c-ba677e16b29e",
+      "name": "Note: AI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        656,
+        -448
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Notify & log\n**Send Alert Email** (Gmail): HTML table of alert details + AI analysis, or \"AI analysis unavailable\".\n**Log to Google Sheets**: appends Time, Agent, Rule, Level, SrcIP. Sheet needs these header names in row 1.\n\nConfigure a separate error-handler workflow (set in Workflow Settings -> Error workflow).",
+        "height": 300,
+        "width": 460
+      },
+      "id": "362f65ac-cfc7-4073-8116-31fc286c7343",
+      "name": "Note: Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        32
+      ]
+    }
+  ],
+  "connections": {
+    "Wazuh Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Alert": {
+      "main": [
+        [
+          {
+            "node": "Severity Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Severity Filter": {
+      "main": [
+        [
+          {
+            "node": "SOC Analyst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SOC Analyst": {
+      "main": [
+        [
+          {
+            "node": "Send Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "SOC Analyst",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Alert Email": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Google Sheets": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveExecutionProgress": false
+  },
+  "active": false
+}
